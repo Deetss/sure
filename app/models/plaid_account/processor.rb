@@ -202,7 +202,14 @@ class PlaidAccount::Processor
       if plaid_account.plaid_type == "investment"
         @balance_calculator ||= PlaidAccount::Investments::BalanceCalculator.new(plaid_account, security_resolver: security_resolver)
       else
-        balance = plaid_account.current_balance || plaid_account.available_balance || 0
+        # The bank app leads with the available balance: Plaid's current_balance is
+        # the posted one and lags pending charges by a day. Credit cards are the
+        # exception, since their available figure is available credit, not debt.
+        balance = if plaid_account.plaid_type == "depository"
+          plaid_account.available_balance || plaid_account.current_balance || 0
+        else
+          plaid_account.current_balance || plaid_account.available_balance || 0
+        end
 
         # We don't currently distinguish "cash" vs. "non-cash" balances for non-investment accounts.
         OpenStruct.new(
