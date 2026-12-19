@@ -27,9 +27,51 @@ module IncomeStatement::ScopedTransactionsQuery
     # in COALESCE so a group with nothing convertible reads 0; the stats leave
     # it NULL, so a period with nothing convertible is skipped by the median
     # and average rather than counted as a period with no spending.
+    #
+    # A purchase with confirmed refunds counts at its net cost: its amount less
+    # what the refunds gave back, never below zero. The refund rows themselves
+    # are left out (see confirmed_refund_excluded_sql), so the money is never
+    # income and lowers spending in the purchase's month and category. The
+    # net is worked out in a one-row subquery so the rate lookups run once.
     def converted_amount_sql(t)
       rate = ExchangeRate.rate_sql(from: "ae.currency", to: ":target_currency", on: "ae.date")
-      "CASE WHEN #{t}.kind IN ('investment_contribution', 'loan_payment') THEN ABS(ae.amount * #{rate}) ELSE ae.amount * #{rate} END"
+      <<~SQL.squish
+        CASE
+          WHEN #{t}.kind IN ('investment_contribution', 'loan_payment') THEN ABS(ae.amount * #{rate})
+          WHEN NOT EXISTS (#{confirmed_refunds_of_sql(t)}) THEN ae.amount * #{rate}
+          ELSE (
+            SELECT CASE WHEN net.gross IS NULL THEN NULL ELSE GREATEST(net.gross - net.refunded, 0) END
+            FROM (SELECT ae.amount * #{rate} AS gross, #{refunded_amount_sql(t)} AS refunded) net
+          )
+        END
+      SQL
+    end
+
+    # A confirmed refund's own row: reports count it through its purchase.
+    def confirmed_refund_excluded_sql(t)
+      "AND NOT EXISTS (SELECT 1 FROM refunds rf_in WHERE rf_in.inflow_transaction_id = #{t}.id AND rf_in.status = 'confirmed')"
+    end
+
+    def confirmed_refunds_of_sql(t)
+      "SELECT 1 FROM refunds rf WHERE rf.outflow_transaction_id = #{t}.id AND rf.status = 'confirmed'"
+    end
+
+    # What the purchase's confirmed refunds gave back, in the family currency,
+    # each at its own date. A refund that is excluded or still pending gives
+    # nothing back yet; one with no rate is left out, as other amounts are.
+    def refunded_amount_sql(t)
+      rate = ExchangeRate.rate_sql(from: "rfe.currency", to: ":target_currency", on: "rfe.date")
+      <<~SQL.squish
+        COALESCE((
+          SELECT SUM(ABS(rfe.amount) * #{rate})
+          FROM refunds rf
+          JOIN transactions rft ON rft.id = rf.inflow_transaction_id
+          JOIN entries rfe ON rfe.entryable_type = 'Transaction' AND rfe.entryable_id = rf.inflow_transaction_id
+          WHERE rf.outflow_transaction_id = #{t}.id AND rf.status = 'confirmed'
+            AND rfe.excluded = false
+            AND #{Transaction.not_pending_sql("rft")}
+        ), 0)
+      SQL
     end
 
     def entries_join_sql(t)
@@ -64,6 +106,7 @@ module IncomeStatement::ScopedTransactionsQuery
         AND a.family_id = :family_id
         AND a.status IN ('draft', 'active')
         AND a.exclude_from_reports = false
+        #{confirmed_refund_excluded_sql(t)}
         #{exclude_tax_advantaged_sql}
         #{include_finance_accounts_sql}
       SQL

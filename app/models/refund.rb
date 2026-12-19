@@ -36,6 +36,33 @@ class Refund < ApplicationRecord
       Transaction.where(id: transaction_ids).order(:id).lock.pluck(:id)
     end
 
+    # What confirmed refunds gave back to each purchase in `purchase_ids`, in
+    # `currency`, each refund at its own date. The income statement's rules:
+    # an excluded or pending refund gives nothing back, and one with no rate
+    # is left out.
+    #
+    # @return [Hash{String => BigDecimal}] purchase transaction id => amount
+    def refunded_totals(purchase_ids, currency:)
+      ids = Array(purchase_ids).compact
+      return {} if ids.empty?
+
+      rate = ExchangeRate.rate_sql(from: "rfe.currency", to: ":currency", on: "rfe.date")
+      sql = sanitize_sql_array([ <<~SQL.squish, { ids: ids, currency: currency } ])
+        SELECT rf.outflow_transaction_id, SUM(ABS(rfe.amount) * #{rate}) AS refunded
+        FROM refunds rf
+        JOIN transactions rft ON rft.id = rf.inflow_transaction_id
+        JOIN entries rfe ON rfe.entryable_type = 'Transaction' AND rfe.entryable_id = rf.inflow_transaction_id
+        WHERE rf.outflow_transaction_id IN (:ids) AND rf.status = 'confirmed'
+          AND rfe.excluded = false
+          AND #{Transaction.not_pending_sql("rft")}
+        GROUP BY rf.outflow_transaction_id
+      SQL
+
+      connection.select_rows(sql).each_with_object({}) do |(purchase_id, refunded), totals|
+        totals[purchase_id] = BigDecimal(refunded.to_s) if refunded
+      end
+    end
+
     # Links `refund` to `purchase` as a confirmed refund and gives the refund
     # the purchase's category.
     #

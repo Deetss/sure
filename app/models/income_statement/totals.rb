@@ -1,6 +1,6 @@
 class IncomeStatement::Totals
   # Bump when TotalsRow changes: persisted rows must deserialize with this shape.
-  CACHE_VERSION = "v4"
+  CACHE_VERSION = "v5"
 
   include IncomeStatement::ScopedTransactionsQuery
 

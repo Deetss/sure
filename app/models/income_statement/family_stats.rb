@@ -63,6 +63,7 @@ class IncomeStatement::FamilyStats
             #{date_range_sql}
             AND ae.excluded = false
             AND a.exclude_from_reports = false
+            #{confirmed_refund_excluded_sql("t")}
             #{pending_providers_sql}
             #{exclude_tax_advantaged_sql}
             #{scope_to_account_ids_sql}

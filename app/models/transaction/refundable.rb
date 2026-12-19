@@ -7,6 +7,9 @@ module Transaction::Refundable
     has_one :refund_as_inflow, class_name: "Refund", foreign_key: "inflow_transaction_id", inverse_of: :inflow_transaction, dependent: :destroy
     has_many :refunds_as_outflow, class_name: "Refund", foreign_key: "outflow_transaction_id", inverse_of: :outflow_transaction, dependent: :destroy
 
+    # Reports count a confirmed refund through its purchase, never on its own.
+    scope :excluding_confirmed_refunds, -> { where.not(id: Refund.confirmed.select(:inflow_transaction_id)) }
+
     # A link to a transfer leg means nothing, so a sync or edit that turns
     # either side into one drops the link (see #release_refund_links!).
     after_save -> { release_refund_links!(reason: "became_transfer") }, if: -> { saved_change_to_kind? && transfer? }
