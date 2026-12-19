@@ -53,13 +53,24 @@ class TransactionsController < ApplicationController
                              inflow_transaction: { entry: :account },
                              outflow_transaction: [ :category, { entry: :account } ]
                            }
-                         }
+                         },
+                         # A linked refund shows its purchase's category.
+                         { refund_as_inflow: { outflow_transaction: :category } }
                        )
 
     @pagy, @transactions = pagy(base_scope, limit: safe_per_page(stored_params["per_page"]))
     Transaction::ActivitySecurityPreloader.new(@transactions).preload
 
     @transfer_hint_transaction_ids = Current.family.transaction_ids_with_transfer_candidates(@transactions, user: Current.user)
+    # Confirmed refund links touching the page, with both sides, for the rows'
+    # refund labels and tooltips.
+    page_transaction_ids = @transactions.map(&:id)
+    page_refund_links = Refund.confirmed
+      .where(inflow_transaction_id: page_transaction_ids)
+      .or(Refund.confirmed.where(outflow_transaction_id: page_transaction_ids))
+      .includes(inflow_transaction: { entry: :account }, outflow_transaction: { entry: :account }).to_a
+    @refund_links_by_inflow = page_refund_links.index_by(&:inflow_transaction_id)
+    @refund_links_by_outflow = page_refund_links.group_by(&:outflow_transaction_id)
 
     # Preload split parent data
     entry_ids = @transactions.map { |t| t.entry.id }
@@ -249,6 +260,7 @@ class TransactionsController < ApplicationController
               partial: "transactions/category_provenance",
               locals: { entry: @entry }
             ),
+            *helpers.refund_category_streams(@entry.transaction),
             turbo_stream.replace(
               dom_id(@entry),
               partial: "entries/entry",
@@ -860,7 +872,9 @@ class TransactionsController < ApplicationController
 
       # A matched transfer's category lives on its outflow leg; a category
       # sent for the inflow leg would look saved but never reach a budget.
-      if permitted[:entryable_attributes]&.key?(:category_id) && @entry.transaction.category_set_on_transfer_outflow?
+      # A linked refund's category is its purchase's, the same way.
+      if permitted[:entryable_attributes]&.key?(:category_id) &&
+          (@entry.transaction.category_set_on_transfer_outflow? || @entry.transaction.category_set_on_refunded_purchase?)
         permitted[:entryable_attributes] = permitted[:entryable_attributes].except(:category_id)
       end
 

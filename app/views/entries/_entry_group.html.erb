@@ -20,7 +20,9 @@
 
     <% if totals %>
       <div id="entry-group-<%= date %>-totals" class="privacy-sensitive">
-        <%= totals_by_currency(collection: entries, money_method: :amount_money, negate: true) %>
+        <%# The amounts the rows show, so a linked refund adds zero and a
+            refunded purchase its net cost. %>
+        <%= totals_by_currency(collection: entries, money_method: ->(entry) { entry_list_amount(entry) }) %>
       </div>
     <% end %>
   </div>

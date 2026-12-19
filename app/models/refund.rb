@@ -8,6 +8,11 @@
 # later save: a bank sync that edits either side afterwards must never leave
 # the link unsavable. See docs/llm-guides/refunds.md.
 class Refund < ApplicationRecord
+  # SQL: the `transactions` row is not a confirmed refund. A linked refund
+  # carries its purchase's category, so it never counts as Uncategorized and
+  # categorizers leave it alone.
+  NOT_CONFIRMED_REFUND_SQL = "NOT EXISTS (SELECT 1 FROM refunds WHERE refunds.inflow_transaction_id = transactions.id AND refunds.status = 'confirmed')".freeze
+
   belongs_to :inflow_transaction, class_name: "Transaction", inverse_of: :refund_as_inflow
   belongs_to :outflow_transaction, class_name: "Transaction", inverse_of: :refunds_as_outflow
 
@@ -114,12 +119,28 @@ class Refund < ApplicationRecord
     nil
   end
 
-  # Gives the refund the purchase's category, unless the refund's category is
-  # locked by the user or the purchase has none.
+  # What the link would do, for the dialog's preview: what the refund gives
+  # back in the purchase's currency, and the purchase's net cost afterwards.
+  # Nil when a rate is missing.
+  Summary = Data.define(:given_back, :purchase_amount, :net_cost)
+
+  def summary
+    given_back = amount_in_purchase_currency
+    already = outflow_transaction&.refunded_amount(excluding: self)
+    return if given_back.nil? || already.nil?
+
+    purchase_amount = purchase_entry.amount_money
+    net_cost = purchase_amount - already - given_back
+    net_cost = Money.new(0, purchase_amount.currency) if net_cost.negative?
+    Summary.new(given_back:, purchase_amount:, net_cost:)
+  end
+
+  # Gives the refund the purchase's category, none included. A linked
+  # refund's category is the purchase's and can't be edited
+  # (Transaction#category_set_on_refunded_purchase?), so even a category
+  # the user locked on it is replaced. It stays after an unlink.
   def copy_purchase_category
     category_id = outflow_transaction.category_id
-    return if category_id.nil? || inflow_transaction.locked?(:category_id)
-
     inflow_transaction.update!(category_id: category_id) unless inflow_transaction.category_id == category_id
   end
 

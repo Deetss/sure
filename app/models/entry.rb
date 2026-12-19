@@ -104,6 +104,7 @@ class Entry < ApplicationRecord
   before_destroy :prevent_individual_child_deletion, if: :split_child?
   after_save :track_earliest_saved_date, if: :saved_change_to_date?
   after_save -> { entryable.release_refund_links_after_sign_change! }, if: -> { transaction? && saved_change_to_amount? }
+  after_save -> { entryable.touch_refund_counterparts }, if: -> { transaction? && (saved_changes.keys & %w[name amount currency date excluded]).any? }
 
   # Any other write of `excluded` (a user toggling it, a reconciliation) ends the
   # "excluded automatically" state, so a later booking cannot override it. This
@@ -242,6 +243,7 @@ class Entry < ApplicationRecord
       .where(accounts: { status: %w[draft active] })
       .where(transactions: { category_id: nil })
       .where.not(transactions: { kind: Transaction::UNCATEGORIZED_EXCLUDED_KINDS })
+      .where(Refund::NOT_CONFIRMED_REFUND_SQL)
       .where(entries: { excluded: false })
   }
 

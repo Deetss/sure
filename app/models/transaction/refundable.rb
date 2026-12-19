@@ -13,6 +13,15 @@ module Transaction::Refundable
     # A link to a transfer leg means nothing, so a sync or edit that turns
     # either side into one drops the link (see #release_refund_links!).
     after_save -> { release_refund_links!(reason: "became_transfer") }, if: -> { saved_change_to_kind? && transfer? }
+
+    # A confirmed refund carries its purchase's category (Refund#copy_purchase_category).
+    after_save :copy_category_to_refunds, if: :saved_change_to_category_id?
+  end
+
+  # A confirmed refund's category is its purchase's, shown read-only, the way
+  # a transfer's inflow leg shows its outflow's.
+  def category_set_on_refunded_purchase?
+    refund?
   end
 
   # True for a confirmed refund of a purchase.
@@ -87,6 +96,19 @@ module Transaction::Refundable
   # What the purchase cost once its refunds came back, never below zero.
   def net_cost
     refundable_remaining
+  end
+
+  def copy_category_to_refunds
+    refunds_as_outflow.confirmed.includes(:inflow_transaction).find_each(&:copy_purchase_category)
+  end
+
+  # A linked transaction's list row shows the other side (a purchase its net
+  # cost, both a tooltip naming the other side), so a change to either must
+  # refresh the other's cached row too.
+  def touch_refund_counterparts
+    links = [ refund_as_inflow, *refunds_as_outflow ].compact.select { |link| link.persisted? && !link.destroyed? }
+    ids = links.map { |link| link.inflow_transaction_id == id ? link.outflow_transaction_id : link.inflow_transaction_id }
+    Entry.where(entryable_type: "Transaction", entryable_id: ids).touch_all if ids.any?
   end
 
   # Drops every refund link on this transaction and records why, for

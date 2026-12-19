@@ -23,7 +23,7 @@ class RefundTest < ActiveSupport::TestCase
     assert_equal @clothing, refund.category
   end
 
-  test "keeps a category the user locked on the refund" do
+  test "replaces a category the user locked on the refund, since a linked refund takes its purchase's" do
     returns = @family.categories.create!(name: "Returns")
     refund = refund_entry(80).transaction
     refund.update!(category: returns)
@@ -31,7 +31,37 @@ class RefundTest < ActiveSupport::TestCase
 
     Refund.link!(refund: refund, purchase: @purchase)
 
-    assert_equal returns, refund.reload.category
+    assert_equal @purchase.category, refund.reload.category
+    assert refund.category_set_on_refunded_purchase?
+    assert_not refund.category_editable?
+  end
+
+  test "a linked refund follows its purchase's category, and is editable again once unlinked" do
+    refund = refund_entry(80).transaction
+    link = Refund.link!(refund: refund, purchase: @purchase)
+    home = @family.categories.create!(name: "Home")
+
+    @purchase.update!(category: home)
+    assert_equal home, refund.reload.category
+
+    @purchase.update!(category: nil)
+    assert_nil refund.reload.category
+
+    link.destroy!
+    refund.reload
+    assert_not refund.category_set_on_refunded_purchase?
+    assert refund.category_editable?
+  end
+
+  test "a linked refund is never uncategorized" do
+    @purchase.update!(category: nil)
+    refund = refund_entry(80)
+    Refund.link!(refund: refund.transaction, purchase: @purchase)
+
+    assert_not_includes Entry.uncategorized_transactions, refund
+    search = Transaction::Search.new(@family, filters: { categories: [ Category::UNCATEGORIZED_FILTER_VALUE ] })
+    assert_not_includes search.transactions_scope, refund.transaction
+    assert_includes search.transactions_scope, @purchase
   end
 
   test "a purchase takes several partial refunds and reports its net cost" do

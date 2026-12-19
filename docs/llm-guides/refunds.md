@@ -76,6 +76,56 @@ its refunds out of reports with it.
   `Transaction.excluding_confirmed_refunds` and pass
   `Refund.refunded_totals` to `ReportsController#report_amount_converter`.
 
+## Category
+
+A confirmed refund carries its purchase's category, the way a transfer's
+inflow leg shows its outflow's. `Refund#copy_purchase_category` copies it on
+link, over a locked category and including none, and the purchase copies any
+later change to its confirmed refunds (`Transaction::Refundable`). While
+linked, `Transaction#category_set_on_refunded_purchase?` makes the category
+read-only: `category_editable?` is false, the category endpoint and the
+drawer's update refuse a new one, and the list and drawer show the
+purchase's category greyed with a note. A linked refund is never
+Uncategorized: `Refund::NOT_CONFIRMED_REFUND_SQL` or
+`excluding_confirmed_refunds` sits next to `UNCATEGORIZED_EXCLUDED_KINDS`
+in the Uncategorized filter, `Entry.uncategorized_transactions`, the Bayes
+and AI categorizers and the category rule action. After an unlink the
+refund keeps the copy and is editable again. When the purchase's category changes from the
+category menu or the drawer, `RefundsHelper#refund_category_streams` also
+replaces its refunds' category cells, so a refund on the same page updates
+without a reload.
+
+## Linking by hand
+
+Linking is behind Preview features; unlinking is not, so a link stays
+removable after the preview is turned off.
+
+- `RefundsController` is nested under the refund's entry
+  (`/transactions/:transaction_id/refund`): `new` searches or, with
+  `purchase_id`, previews the link with `Refund#summary`; `create` calls
+  `Refund.link!`; `destroy` removes the link. The user needs write access to
+  both accounts.
+- `Refund::PurchaseSearch` lists outflows on or before the refund's date in
+  accounts the user can write to, through `Transaction::Search`. With no query,
+  likely matches (same merchant, or the same name after
+  `Transaction::LabelNormalizer`) come first. Purchases that can't take the
+  refund are shown with the reason, not hidden.
+- `RefundsHelper` holds the drawer and list logic: the link offer, the refund
+  section on either side, the exclude note, the delete confirmation and the
+  list row's label. `TransactionsController#index` loads the page's confirmed
+  links with both sides, so the rows don't query one by one. A refunded
+  purchase's row shows its net cost and a refund's row zero, each with its
+  own amount struck through under the label (`RefundsHelper#entry_list_amount`,
+  which the day totals sum too), and
+  each row's tooltip names the other side. Saving a linked entry's name,
+  amount, currency, date or excluded flag therefore touches the other side's
+  entries (`Transaction#touch_refund_counterparts`) to refresh their cached
+  rows.
+- The category picker offers "Match refund to purchase" on the same terms as
+  the drawer (`offer_refund_link?`).
+- `TransactionsController#update` saves with the `:user_edit` context, and the
+  drawer shows a rejected edit's errors.
+
 ## Neighbouring features
 
 - `Transfer` refuses a refund-linked leg, on create and again on confirm, so a
