@@ -8,3 +8,10 @@ en:
             base:
               invalid_sell_quantity: cannot sell %{sell_qty} shares of %{ticker} because
                 you only own %{current_qty} shares
+            amount:
+              below_refunded: can't be less than the %{refunded} already refunded
+              exceeds_refunded_purchase: can't be more than the %{remaining} left to
+                refund on its purchase
+            date:
+              after_its_refunds: can't be after its first refund on %{date}
+              before_refunded_purchase: can't be before the purchase it refunds

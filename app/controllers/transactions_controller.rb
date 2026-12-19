@@ -181,7 +181,10 @@ class TransactionsController < ApplicationController
   def update
     rule_input = @entry.rule_input_snapshot
 
-    if @entry.update(permitted_entry_params)
+    # :user_edit adds the checks a person's edit must pass and a sync's need
+    # not, such as keeping a refunded purchase above what was refunded.
+    @entry.assign_attributes(permitted_entry_params)
+    if @entry.save(context: %i[update user_edit])
       sync_needed = @entry.saved_changes_affect_balances?
       transaction = @entry.transaction
       transaction.record_category_usage!

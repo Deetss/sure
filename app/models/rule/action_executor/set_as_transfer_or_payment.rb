@@ -24,7 +24,8 @@ class Rule::ActionExecutor::SetAsTransferOrPayment < Rule::ActionExecutor
 
     count_modified_resources(scope) do |txn|
       entry = txn.entry
-      unless txn.transfer?
+      # A refund link makes the transaction spending; it can't become a transfer.
+      unless txn.transfer? || txn.refund_linked?
         transfer = build_transfer(target_account, entry)
         Transfer.transaction do
           transfer.save!
