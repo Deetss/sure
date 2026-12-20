@@ -122,6 +122,15 @@ class PlaidAccount::Processor
 
       account.with_lock do
         manager = Account::CurrentBalanceManager.new(account)
+
+        # A live depository reading replaces an anchor dated ahead of it. An anchor
+        # written on the UTC date can land a day after the family's date, and that
+        # anchor otherwise turns every later reading into a "historical" statement
+        # that is recorded beside the anchor instead of updating it.
+        if plaid_account.plaid_type == "depository" && manager.has_current_anchor?
+          balance_date = [ balance_date, manager.current_date ].max
+        end
+
         behind_anchor = manager.has_current_anchor? && manager.current_date > balance_date
 
         if !behind_anchor && account.currency != plaid_account.currency
